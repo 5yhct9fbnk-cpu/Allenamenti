@@ -395,6 +395,9 @@ details.watch summary span{display:flex;align-items:center;gap:8px}
 .daycard.d2 .emo{transform:rotate(-4deg);right:-10px;bottom:-26px;width:140px;height:140px}
 .daycard.d3 .emo{transform:rotate(12deg);right:-30px;bottom:-40px;width:150px;height:150px;animation:spin 40s linear infinite}
 @keyframes spin{to{transform:rotate(372deg)}}
+.swgoal.newprog{display:block;width:100%;text-align:left;background:var(--g-d3);box-shadow:0 10px 26px -12px rgba(94,92,230,.6);margin-bottom:4px}
+.swgoal.newprog .art{width:120px;opacity:.2}
+.pill.green{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}
 
 /* --- v1.9 allenamenti nuoto --- */
 button.swgoal{transition:transform .2s var(--ease)}button.swgoal:active,.daycard.plan:active{transform:scale(.97)}
@@ -441,7 +444,24 @@ const EX = {
   tric:       {n:'Tricipiti ai cavi', g:'Tricipiti'},
   tricalti:   {n:'Tricipiti cavi alti', g:'Tricipiti'},
   tricbassi:  {n:'Tricipiti cavi bassi', g:'Tricipiti'},
+  // varianti per i programmi successivi (v2.0)
+  pancam:     {n:'Panca inclinata manubri', g:'Petto', alt:true},
+  pecdeck:    {n:'Pectoral machine', g:'Petto', alt:true},
+  pancapiana: {n:'Panca piana bilanciere', g:'Petto', alt:true},
+  remcavo:    {n:'Pulley basso', g:'Schiena', alt:true},
+  trazsup:    {n:'Trazioni presa supina', g:'Schiena', bw:true, alt:true},
+  latstretta: {n:'Lat machine presa stretta', g:'Schiena', alt:true},
+  military:   {n:'Lento avanti manubri', g:'Spalle', alt:true},
+  latcavi:    {n:'Alzate laterali al cavo', g:'Spalle', alt:true},
+  reversefly: {n:'Reverse fly alla macchina', g:'Deltoidi posteriori', alt:true},
+  curlmart:   {n:'Curl a martello', g:'Bicipiti', alt:true},
+  curlcavo:   {n:'Curl al cavo', g:'Bicipiti', alt:true},
+  curlconc:   {n:'Curl concentrato', g:'Bicipiti', alt:true},
+  french:     {n:'French press', g:'Tricipiti', alt:true},
+  tricover:   {n:'Estensioni sopra la testa al cavo', g:'Tricipiti', alt:true},
+  dipsmac:    {n:'Dip alla macchina', g:'Tricipiti', alt:true},
 };
+const VAR = {panca:'pancam',croci:'pecdeck',chest:'pancapiana',rematore:'remcavo',trazioni:'trazsup',lat:'latstretta',frontali:'military',laterali:'latcavi',posteriori:'reversefly',curl:'curlmart',bicsed:'curlcavo',scott:'curlconc',tric:'french',tricalti:'tricover',tricbassi:'dipsmac'};
 const DAYS = {
   1:{name:'Petto e Schiena', color:'var(--blue)', ex:['panca','croci','rematore','trazioni','curl','tric','posteriori']},
   2:{name:'Braccia e Spalle', color:'var(--orange)', ex:['frontali','laterali','bicsed','scott','tricalti','tricbassi','lat','chest']},
@@ -456,11 +476,12 @@ const FEEL = ['Facile','Media','Dura'];
 /* ---------- Stato ---------- */
 const KEY = 'allenamenti.v1';
 let S = load();
-function blank(){return {v:1,settings:{rest:120,inc:2.5,repMin:6,repMax:8,weekGoal:3},sessions:[],swims:[],active:null,lastBackup:null}}
+function blank(){const d={v:1,settings:{rest:120,inc:2.5,repMin:6,repMax:8,weekGoal:3},sessions:[],swims:[],active:null,lastBackup:null};fixData(d);return d}
 function load(){
-  try{const d=JSON.parse(localStorage.getItem(KEY)); if(d&&d.v===1){d.settings=Object.assign(blank().settings,d.settings);return d}}catch(e){}
+  try{const d=JSON.parse(localStorage.getItem(KEY)); if(d&&d.v===1){d.settings=Object.assign(blank().settings,d.settings);fixData(d);return d}}catch(e){}
   return blank();
 }
+function fixData(d){if(!d.program)d.program={phase:1,since:d.sessions.length?Math.min(...d.sessions.map(x=>x.start)):Date.now(),swaps:{},snooze:0,hist:[]};if(!d.swimLvSeen)d.swimLvSeen=1}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Impossibile salvare i dati')}}
 if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
 
@@ -490,8 +511,30 @@ function toast(msg,ms=2600){const t=$('#toast');t.innerHTML=msg;t.classList.add(
 /* ---------- Logica allenamento ---------- */
 const sessionsDesc = ()=>S.sessions.slice().sort((a,b)=>b.start-a.start);
 function day3List(){const n=S.sessions.filter(s=>s.day===3).length;
-  return GROUPS.map(g=>{const l=Object.keys(EX).filter(k=>EX[k].g===g);return l[n%l.length]})}
-function dayExercises(day){return day===3?day3List():DAYS[day].ex.slice()}
+  return GROUPS.map(g=>{const l=Object.keys(EX).filter(k=>EX[k].g===g&&!EX[k].alt);return l[n%l.length]})}
+const prog = id=>(S.program&&S.program.swaps[id])||id; // esercizio del programma attuale
+function dayExercises(day){return (day===3?day3List():DAYS[day].ex.slice()).map(prog)}
+/* --- v2.0 revisione automatica del programma palestra --- */
+const BASE_EX=[...new Set([...DAYS[1].ex,...DAYS[2].ex])];
+function exPhaseHist(id){const since=S.program.since;return history(id).filter(h=>h.s.start>=since)}
+function gymReview(){
+  const P=S.program, inc=S.settings.inc, ph=S.sessions.filter(s=>s.start>=P.since&&s.day!==3);
+  const weeks=(Date.now()-P.since)/(7*864e5), grown=[], stalled=[];
+  BASE_EX.forEach(b=>{const id=prog(b), h=exPhaseHist(id);if(h.length<2)return;
+    const top=x=>Math.max(...x.sets.map(z=>z.w)), gain=top(h[h.length-1])-top(h[0]);
+    if(gain>=inc*2-0.01)grown.push({b,id,gain});
+    if(h.length>=4){const e=h.map(x=>Math.max(...x.sets.map(z=>e1rm(z.w,z.r)))), before=Math.max(...e.slice(0,-3));
+      if(Math.max(...e.slice(-3))<=before+0.01)stalled.push({b,id})}});
+  const used=BASE_EX.filter(b=>exPhaseHist(prog(b)).length>=2).length;
+  let kind=null, why='', list=[];
+  if(ph.length>=6&&used>=4&&grown.length>=Math.ceil(used*0.6)){kind='all';why=`Sei migliorato su ${grown.length} esercizi su ${used}: è il momento di un programma nuovo con stimoli diversi.`}
+  else if(weeks>=8&&ph.length>=12){kind='all';why=`Sono ${Math.floor(weeks)} settimane con lo stesso programma: cambiare esercizi aiuta a continuare a progredire.`}
+  else if(stalled.length){kind='some';list=stalled.map(x=>x.b);why=stalled.length===1?`${exName(stalled[0].id)} è fermo da 3 allenamenti: prova una variante.`:`${stalled.length} esercizi sono fermi da 3 allenamenti: prova delle varianti.`}
+  if(kind==='all')list=BASE_EX.slice();
+  if(!kind)return null;
+  return {kind,why,grown,stalled,changes:list.map(b=>({b,from:prog(b),to:prog(b)===b?VAR[b]:b}))};
+}
+function gymProposal(){const r=gymReview();return r&&!(S.program.snooze>Date.now())&&!S.active?r:null}
 function nextDay(){const l=sessionsDesc()[0];return l?(l.day%3)+1:1}
 function history(exId){ // sessioni completate con l'esercizio, dalla più vecchia
   return S.sessions.slice().sort((a,b)=>a.start-b.start).map(s=>{const e=s.ex.find(x=>x.id===exId);return e&&e.sets.length?{s,sets:e.sets}:null}).filter(Boolean)}
@@ -600,10 +643,12 @@ V.gym = ()=>{
   const prevW=S.sessions.filter(s=>s.start>=ws-7*864e5&&s.start<ws), pVol=prevW.reduce((t,s)=>t+volume(s),0);
   let h='';
   if(a) h+=`<button class="active-card" data-a="resume"><div><div class="t">Allenamento in corso</div><div class="s">Giorno ${a.day} · ${esc(DAYS[a.day].name)} · tocca per riprendere</div></div><div class="time" data-live="total"></div></button>`;
-  h+=`<div class="sec-h">${ic('flag','var(--blue)')}Inizia allenamento</div><div class="days">`;
+  const gp=gymProposal();
+  if(gp) h+=`<button class="swgoal newprog" data-a="gymProp"><div class="dn">${ic('sparkle')} ${gp.kind==='all'?'Nuovo programma consigliato':'Aggiorna il programma'}</div><div class="dt">${gp.kind==='all'?`Fase ${S.program.phase+1}`:`${gp.changes.length} ${gp.changes.length===1?'esercizio':'esercizi'} da cambiare`}</div><div class="ds">${esc(gp.why)} Tocca per vedere.</div><div class="art">${DAYART[3]}</div></button>`;
+  h+=`<div class="sec-h">${ic('flag','var(--blue)')}Inizia allenamento${S.program.phase>1||Object.keys(S.program.swaps).length?` · fase ${S.program.phase}`:''}</div><div class="days">`;
   [1,2,3].forEach(d=>{
     const ex=dayExercises(d);
-    const sub=d===3?ex.map(x=>exName(x)).join(' · '):`${ex.length} esercizi · ${[...new Set(ex.map(x=>EX[x].g))].slice(0,3).join(', ')}`;
+    const sub=d===3?ex.map(x=>exName(x)).join(' · '):`${ex.length} esercizi · ${[...new Set(ex.map(x=>(EX[x]||{g:''}).g))].slice(0,3).join(', ')}`;
     h+=`<button class="daycard d${d}${d===nd&&!a?' has-nx':''}" data-a="day" data-d="${d}"><div class="dn">Giorno ${d}</div><div class="dt">${esc(DAYS[d].name)}</div><div class="ds">${esc(sub)}</div><div class="emo">${DAYART[d]}</div>${d===nd&&!a?'<span class="nx">Prossimo</span>':''}</button>`});
   h+=`</div>`;
   h+=`<div class="sec-h">${ic('calendar','var(--red)')}Questa settimana</div><div class="tiles">
@@ -616,12 +661,21 @@ V.gym = ()=>{
   return {title:'Palestra',html:h};
 };
 
+V.gymProp = ()=>{
+  const gp=gymReview(); if(!gp){stack=[];return V.gym()}
+  let h=`<div class="hint up" style="margin-top:4px"><i>${ic('sparkle')}</i><span>${esc(gp.why)}</span></div>`;
+  if(gp.grown.length) h+=`<div class="sec-h">${ic('arrowUp','var(--green)')}I tuoi progressi in questa fase</div><div class="list">${gp.grown.map(g=>`<div class="row"><div class="grow t">${esc(exName(g.id))}</div><span class="pill green">+${kg(g.gain)} kg</span></div>`).join('')}</div>`;
+  h+=`<div class="sec-h">${ic('list','var(--blue)')}Cosa cambia</div><div class="list">${gp.changes.map(c=>`<div class="row"><div class="grow"><div class="t">${esc(exName(c.to))}</div><div class="s">al posto di ${esc(exName(c.from))} · ${esc(EX[c.to].g)}</div></div></div>`).join('')}</div>`;
+  h+=`<div class="sec-f">Stessi giorni e stessi gruppi muscolari, cambia solo l’esercizio. Il primo allenamento con un esercizio nuovo l’app ti chiede di trovare il carico giusto per arrivare a cedimento tra ${S.settings.repMin} e ${S.settings.repMax} ripetizioni. Lo storico resta tutto.</div>`;
+  h+=`<button class="btn primary" data-a="gymApply" style="margin-top:20px">Applica ${gp.kind==='all'?'il nuovo programma':'le modifiche'}</button><button class="btn plain" data-a="gymSnooze">Non ora (ricordamelo tra 2 settimane)</button>`;
+  return {title:gp.kind==='all'?'Nuovo programma':'Aggiorna programma',html:h,backLabel:'Palestra'};
+};
 V.day = ({d})=>{
   d=+d; const ex=dayExercises(d);
   const lastDay=sessionsDesc().find(s=>s.day===d);
   let h=`<div class="dayhero daycard d${d}" style="min-height:0"><div class="dn">Giorno ${d}</div><div class="emo">${DAYART[d]}</div><div class="dt">${esc(DAYS[d].name)}</div>
     <div class="meta"><div><b>${ex.length}</b><span>esercizi</span></div><div><b>~${ex.length*3*(S.settings.rest/60+0.75)|0}′</b><span>durata stimata</span></div><div><b>${lastDay?esc(shortDate(lastDay.start)):'–'}</b><span>ultima volta</span></div></div><div class="big">${d}</div></div>`;
-  h+=`<div class="sec-h">${ic('list','var(--blue)')}Esercizi</div><div class="list">${ex.map(id=>{const L=lastSets(id),sg=suggest(id),g=EX[id].g,gc=GCOL[g]||'var(--sec)';
+  h+=`<div class="sec-h">${ic('list','var(--blue)')}Esercizi</div><div class="list">${ex.map(id=>{const L=lastSets(id),sg=suggest(id),g=(EX[id]||{g:''}).g,gc=GCOL[g]||'var(--sec)';
     return `<div class="exrow"><div class="gi" style="background:color-mix(in srgb,${gc} 16%,transparent);color:${gc}">${GABBR[g]||'•'}</div><div class="grow"><div class="t">${esc(exName(id))}</div><div class="g">${esc(g)}</div>${L?`<div class="l">Ultima volta: <b>${setsStr(L.sets)}</b></div>`:''}${sg.type==='up'||sg.type==='up2'?`<span class="pill green">↑ Prova ${kg(sg.next)} kg</span>`:''}</div></div>`}).join('')}</div>`;
   if(d===3) h+=`<div class="sec-f">Un esercizio per gruppo muscolare, preso dai giorni 1 e 2. Cambia a ogni giorno 3 che completi.</div>`;
   h+=`<button class="btn primary" data-a="start" data-d="${d}" style="margin-top:20px">Inizia allenamento</button>`;
@@ -711,7 +765,18 @@ const PLANS={
   {h:'Serie centrale',items:[{n:4,d:100,s:'Libero',x:'Sostenuto, ritmo da mantenere fino in fondo',r:20,flex:1},{n:6,d:50,s:'Misto',x:'Dispari libero veloce, pari dorso facile',r:20,flex:1},{n:4,d:25,s:'Libero',x:'Sprint al massimo',r:30}]},
   {h:'Defaticamento',items:[{n:1,d:100,s:'Dorso',x:'Molto facile',r:0},{n:1,d:100,s:'Libero',x:'Molto facile',r:0}]}]},
 };
-const PLAN_IDS=['easy','mid','hard'];
+PLANS.sfida={n:'Sfida',art:'la sfida',sub:'Misti, ritmo e resistenza',min:40,max:45,lv:2,bg:'linear-gradient(135deg,#bf5af2 0%,#5e5ce6 100%)',blocks:[
+  {h:'Riscaldamento',items:[{n:1,d:300,s:'Libero',x:'Facile, allunga la bracciata',r:20},{n:4,d:50,s:'Misto',x:'25 dorso + 25 rana',r:15}]},
+  {h:'Tecnica delfino',items:[{n:4,d:50,s:'Delfino',x:'25 delfino completo + 25 dorso facile',r:20}]},
+  {h:'Serie centrale',items:[{n:3,d:200,s:'Libero',x:'Seconda metà più veloce della prima',r:30,flex:1},{n:4,d:100,s:'Misto',x:'Misti: 25 delfino, 25 dorso, 25 rana, 25 libero',r:30,flex:1},{n:4,d:50,s:'Libero',x:'Veloce, sempre allo stesso tempo',r:20,flex:1}]},
+  {h:'Defaticamento',items:[{n:1,d:200,s:'Dorso',x:'Facile, alterna dorso e libero',r:0}]}]};
+// livello nuoto: sale quando completi il Difficile (o la Sfida) 2 volte di fila senza che sia "dura"
+function swimLevelAt(list){let L=1,k=0;list.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.created-b.created).forEach(w=>{
+  if(w.plan==='hard'||w.plan==='sfida'){if(w.feel<=1){k++;if(k>=2&&L<4){L++;k=0}}else k=0}});return {L,k}}
+const swimLevel = ()=>swimLevelAt(S.swims).L;
+function swimLevelHint(){const {L,k}=swimLevelAt(S.swims);return L>=4?'Livello massimo: lavora sul passo.':`Completa il Difficile o la Sfida senza fatica ancora ${2-k} ${2-k===1?'volta':'volte'} per salire.`}
+const planIds = ()=>swimLevel()>=2?['easy','mid','hard','sfida']:['easy','mid','hard'];
+const PLAN_IDS=['easy','mid','hard','sfida'];
 const DEF_PACE=160; // s/100 m comprese le pause, se non c'è ancora storico
 // passo "reale" dell'utente (dalla Durata del Watch, che include le pause), ultime 4 sessioni
 function myPace(){const l=swimsDesc().filter(w=>isFinite(swPace(w))).slice(0,4);return l.length?l.reduce((t,w)=>t+w.sec,0)/l.reduce((t,w)=>t+swDist(w)/100,0):NaN}
@@ -719,22 +784,24 @@ const planDist = blocks=>blocks.reduce((t,b)=>t+b.items.reduce((u,x)=>u+x.n*x.d,
 // adatta la serie "flessibile" perché la sessione stia nel tempo previsto dal piano col tuo passo
 function fitPlan(id){
   const P=PLANS[id], p=myPace(), pace=isFinite(p)?p:DEF_PACE;
-  const blocks=P.blocks.map(b=>({h:b.h,items:b.items.map(x=>Object.assign({},x))}));
+  const L=swimLevel();
+  // ogni livello: recuperi più corti di 5″ e serie centrali più lunghe del 25%
+  const blocks=P.blocks.map(b=>({h:b.h,items:b.items.map(x=>{const y=Object.assign({},x);if(L>1){if(y.r)y.r=Math.max(10,y.r-5*(L-1));if(y.flex)y.n=Math.round(y.n*(1+.25*(L-1)))}return y})}));
   const est=()=>planDist(blocks)/100*pace;
   const fl=blocks.flatMap(b=>b.items).filter(x=>x.flex); fl.forEach(x=>x.n0=x.n);
-  // troppo lungo: togli una ripetizione a turno dalle serie flessibili (mai sotto la metà)
-  for(let k=0;est()>P.max*60;k++){const c=fl.filter(x=>x.n>Math.ceil(x.n0/2));if(!c.length)break;c[k%c.length].n--}
+  // troppo lungo: togli una ripetizione a turno dalle serie flessibili (mai sotto un terzo)
+  for(let k=0;est()>P.max*60;k++){const c=fl.filter(x=>x.n>Math.max(1,Math.ceil(x.n0/3)));if(!c.length)break;c[k%c.length].n--}
   // troppo corto: aggiungi ripetizioni alla prima serie flessibile
   const f0=fl[0];while(est()+f0.d/100*pace<=P.min*60&&f0.n<f0.n0*2)f0.n++;
   const dist=planDist(blocks), ch=fl.filter(x=>x.n!==x.n0);
-  return {P,blocks,dist,laps:dist/25,min:Math.round(est()/60),pace,known:isFinite(p),changed:ch.length?ch:null};
+  return {P,blocks,dist,laps:dist/25,min:Math.round(est()/60),pace,known:isFinite(p),changed:ch.length?ch:null,L};
 }
 // sceglie il livello consigliato dallo storico
 function recPlan(){
   const list=swimsDesc(), l=list[0];
   if(!l) return {id:'easy',why:'Prima sessione: si parte dal facile per prendere le misure al tuo passo.'};
   let i, why;
-  const lv=l.plan?PLAN_IDS.indexOf(l.plan):(swDist(l)<1000?0:swDist(l)<1500?1:2);
+  const ids=planIds(), lv=l.plan&&ids.includes(l.plan)?ids.indexOf(l.plan):(swDist(l)<1000?0:swDist(l)<1500?1:2);
   const lname=l.plan?PLANS[l.plan].art:`${int(swDist(l))} m`;
   if(l.feel===0){i=lv+1;why=`L’ultima volta (${lname}) è stata facile: sali di livello.`}
   else if(l.feel===2){i=l.plan?lv-1:lv;why=`L’ultima volta (${lname}) è stata dura: ${l.plan&&lv>0?'scendi di un livello e consolida':'ripeti e consolida'}.`}
@@ -742,13 +809,13 @@ function recPlan(){
     i=twice?lv+1:lv;why=twice?`Hai fatto ${lname} due volte senza fatica: prova il livello successivo.`:`L’ultima volta (${lname}) è andata bene: ripetilo e migliora il passo.`}
   const gap=Math.floor((Date.now()-dayTs(l.date))/864e5);
   if(gap>=21){i=Math.min(i,lv)-1;why=`Non nuoti da ${Math.floor(gap/7)} settimane: riparti un gradino più in basso.`}
-  i=Math.max(0,Math.min(2,i));
-  if(i===2&&lv===2&&l.feel===0) why='Il difficile ti viene facile: punta a un passo più veloce o recuperi più brevi.';
-  return {id:PLAN_IDS[i],why};
+  const top=ids.length-1; i=Math.max(0,Math.min(top,i));
+  if(i===top&&lv===top&&l.feel===0) why=`${PLANS[ids[top]].n} ti viene facile: punta a un passo più veloce, il livello sale da solo.`;
+  return {id:ids[i],why};
 }
 const lastOfPlan = id=>swimsDesc().find(w=>w.plan===id);
 function planCard(id,rec){const f=fitPlan(id), last=lastOfPlan(id);
-  return `<button class="daycard plan" style="background:${f.P.bg}" data-a="swPlan" data-id="${id}"><div class="dn">${f.P.min}–${f.P.max} min · vasca 25 m</div><div class="dt">${f.P.n}</div><div class="ds">${int(f.dist)} m · ${f.laps} vasche · ≈ ${f.min} min</div><div class="ds">${last?`Ultima: ${esc(fmtDate(dayTs(last.date)))} · ${fmtPace(swPace(last))}/100 m`:esc(f.P.sub)}</div><div class="emo">${SWIMART}</div>${rec?'<span class="nx">Consigliato</span>':''}</button>`}
+  return `<button class="daycard plan" style="background:${f.P.bg}" data-a="swPlan" data-id="${id}"><div class="dn">${f.P.min}–${f.P.max} min · vasca 25 m${f.L>1?` · liv. ${f.L}`:''}</div><div class="dt">${f.P.n}</div><div class="ds">${int(f.dist)} m · ${f.laps} vasche · ≈ ${f.min} min</div><div class="ds">${last?`Ultima: ${esc(fmtDate(dayTs(last.date)))} · ${fmtPace(swPace(last))}/100 m`:esc(f.P.sub)}</div><div class="emo">${SWIMART}</div>${rec?'<span class="nx">Consigliato</span>':''}</button>`}
 function setLabel(x){return x.n>1?`${x.n}×${x.d}`:`${x.d}`}
 V.swimPlan = ({id})=>{
   const f=fitPlan(id), P=f.P, last=lastOfPlan(id), r=recPlan();
@@ -770,7 +837,7 @@ V.swim = ()=>{
   const best=list.reduce((b,w)=>isFinite(swPace(w))&&(!b||swPace(w)<swPace(b))?w:b,null);
   const r=recPlan(), rf=fitPlan(r.id);
   let h=`<button class="swgoal" data-a="swPlan" data-id="${r.id}" style="display:block;width:100%;text-align:left"><div class="dn">${ic('sparkle')} Consigliato oggi</div><div class="dt">${rf.P.n} · ${int(rf.dist)} m</div><div class="ds">${esc(r.why)} Circa ${rf.min} minuti col tuo passo.</div><div class="art">${SWIMART}</div></button>`;
-  h+=`<div class="sec-h">${ic('list','var(--blue)')}Allenamenti proposti</div><div class="days">${PLAN_IDS.map(id=>planCard(id,id===r.id)).join('')}</div>`;
+  h+=`<div class="sec-h">${ic('list','var(--blue)')}Allenamenti proposti · livello ${swimLevel()}</div><div class="days">${planIds().map(id=>planCard(id,id===r.id)).join('')}</div><div class="sec-f">${esc(swimLevelHint())}${swimLevel()<2?' Al livello 2 si sblocca l’allenamento Sfida.':''}</div>`;
   h+=`<button class="btn primary" data-a="swimNew" style="margin-top:18px">＋ Registra nuotata libera</button>`;
   h+=`<details class="card watch"${list.length?'':' open'}><summary><span>${ic('watch','var(--blue)')} Come cronometrare con Apple Watch</span></summary><ol>
     <li>Sul Watch apri <b>Allenamento</b> → <b>Nuoto in piscina</b>.</li>
@@ -876,6 +943,9 @@ V.more = ()=>{
   h+=`<div class="sec-h">${ic('timer','var(--orange)')}Recupero tra le serie</div><div class="card">${seg('rest',[60,90,120,150,180],v=>v%60?`${Math.floor(v/60)}:30`:`${v/60} min`)}</div>`;
   h+=`<div class="sec-h">${ic('arrowUp','var(--green)')}Aumento di carico suggerito</div><div class="card">${seg('inc',[1,2,2.5,5],v=>kg(v)+' kg')}</div>`;
   h+=`<div class="sec-h">${ic('target','var(--red)')}Range di ripetizioni a cedimento</div><div class="card">${seg('range',['5-7','6-8','8-10','10-12'],v=>v)}</div><div class="sec-f">Se superi il massimo del range, l'app ti dice di aumentare il carico.</div>`;
+  const nsw=Object.keys(S.program.swaps).length;
+  h+=`<div class="sec-h">${ic('sparkle','var(--purple)')}Programma che si aggiorna</div><div class="list"><div class="row"><div class="grow"><div class="t">Palestra · fase ${S.program.phase}</div><div class="s">dal ${esc(fmtDate(S.program.since))}${nsw?` · ${nsw} esercizi cambiati`:''}</div></div></div><div class="row"><div class="grow"><div class="t">Nuoto · livello ${swimLevel()}</div><div class="s">${esc(swimLevelHint())}</div></div></div>${nsw?`<button class="row tap" data-a="gymReset"><div class="grow t" style="color:var(--blue)">Torna agli esercizi originali</div></button>`:''}</div>
+    <div class="sec-f">L’app guarda i tuoi progressi: quando migliori molto, o se un esercizio resta fermo, ti propone un programma nuovo. Nel nuoto, quando il Difficile non ti affatica più, sale di livello e sblocca nuovi allenamenti.</div>`;
   h+=`<div class="sec-h">${ic('calendar','var(--red)')}Obiettivo settimanale</div><div class="card">${seg('weekGoal',[2,3,4],v=>v+' allenamenti')}</div>`;
   h+=`<div class="sec-h">${ic('save','var(--blue)')}Backup</div><div class="list">
     <button class="row tap" data-a="export"><div class="grow t" style="color:var(--blue)">Esporta dati</div><span class="v" style="font-size:14px">${S.lastBackup?esc(fmtDate(S.lastBackup)):'mai'}</span></button>
@@ -931,6 +1001,13 @@ const A = {
   discard:()=>{if(confirm('Annullare l’allenamento? Le serie registrate andranno perse.')){S.active=null;save();releaseWake();stack=[];render(true)}},
   session:d=>nav('session',{id:d.id}),
   delSession:d=>{if(confirm('Eliminare questo allenamento?')){S.sessions=S.sessions.filter(s=>s.id!==d.id);save();back()}},
+  gymProp:()=>nav('gymProp'),
+  gymApply:()=>{const gp=gymReview();if(!gp)return;const P=S.program;
+    P.hist=(P.hist||[]).concat([{phase:P.phase,since:P.since,until:Date.now(),swaps:Object.assign({},P.swaps)}]);
+    gp.changes.forEach(c=>{if(c.to===c.b)delete P.swaps[c.b];else P.swaps[c.b]=c.to});
+    if(gp.kind==='all')P.phase++;P.since=Date.now();P.snooze=0;save();stack=[];anim='a-pop';render(true);confetti();toast(`${ic('sparkle','#ffd60a')} Programma aggiornato: si parte!`)},
+  gymSnooze:()=>{S.program.snooze=Date.now()+14*864e5;save();back();toast('Ok, te lo ricordo tra 2 settimane')},
+  gymReset:()=>{if(!confirm('Tornare agli esercizi del programma originale? Lo storico resta.'))return;const P=S.program;P.hist=(P.hist||[]).concat([{phase:P.phase,since:P.since,until:Date.now(),swaps:Object.assign({},P.swaps)}]);P.swaps={};P.phase=1;P.since=Date.now();save();render();toast('Programma originale ripristinato')},
   swimNew:()=>nav('swimForm',{}),
   swPlan:d=>nav('swimPlan',{id:d.id}),
   checkUpd:()=>{if(!swReg){toast('Aggiornamenti non disponibili qui');return}if(updChecking)return;updChecking=true;toast('Controllo…');
@@ -940,10 +1017,12 @@ const A = {
   swPool:d=>{window._pool=+d.v;const m=$('#sw_m');m.value=(Math.round(num($('#sw_laps').value))||0)*window._pool;m.previousElementSibling.dataset.d='-'+d.v;m.nextElementSibling.dataset.d=d.v;document.querySelectorAll('#sw_pool button').forEach(b=>b.classList.toggle('on',b.dataset.v===d.v));swCalc()},
   swFeel:d=>{window._feel=+d.v;document.querySelectorAll('#sw_feel button').forEach(b=>b.classList.toggle('on',b.dataset.v===d.v))},
   swimSave:()=>{
-    const id=cur().p.id, w=swRead(); if(!w.laps){toast('Inserisci il numero di vasche');return}
+    const id=cur().p.id, w=swRead(), L0=swimLevel(); if(!w.laps){toast('Inserisci il numero di vasche');return}
     if(id){Object.assign(S.swims.find(x=>x.id===id),w)}else{S.swims.push(Object.assign({id:uid(),created:Date.now()},w))}
     const best=S.swims.filter(x=>x.id!==id).reduce((b,x)=>Math.max(b,swDist(x)),0);
-    save();if(w.plan&&!id){stack=[];anim='a-pop';render(true)}else back();toast(!id&&best&&swDist(w)>best?ic('trophy','#ffd60a')+' La tua nuotata più lunga!':'Sessione salvata ✓');
+    save();if(w.plan&&!id){stack=[];anim='a-pop';render(true)}else back();const L1=swimLevel();
+    if(L1>L0){confetti();toast(`${ic('trophy','#ffd60a')} Livello nuoto ${L1}!<br><span style="font-weight:400">${L1===2?'Sbloccato l’allenamento Sfida. ':''}Recuperi più corti e serie più lunghe.</span>`,5200)}
+    else toast(!id&&best&&swDist(w)>best?ic('trophy','#ffd60a')+' La tua nuotata più lunga!':'Sessione salvata ✓');
   },
   swSetAdd:()=>{const b=document.querySelector('#sw_sets [data-a=swSetAdd]');const last=[...document.querySelectorAll('#sw_sets .swset')].pop();b.insertAdjacentHTML('beforebegin',swSetRow(last?{n:last.querySelectorAll('input')[0].value,d:last.querySelectorAll('input')[1].value,style:last.querySelector('select').value}:{n:4,d:50}));swCalc()},
   swSetDel:(d,el)=>{el.closest('.swset').remove();swCalc()},
@@ -969,7 +1048,7 @@ $('#importFile').addEventListener('change',e=>{
   const f=e.target.files[0];if(!f)return;const rd=new FileReader();
   rd.onload=()=>{try{const d=JSON.parse(rd.result);if(d.v!==1||!Array.isArray(d.sessions)||!Array.isArray(d.swims))throw 0;
     if(!confirm(`Importare il backup? Contiene ${d.sessions.length} allenamenti e ${d.swims.length} nuotate. I dati attuali verranno sostituiti.`))return;
-    delete d.exportedAt;d.settings=Object.assign(blank().settings,d.settings);S=d;save();stack=[];render(true);toast('Backup importato ✓')}
+    delete d.exportedAt;d.settings=Object.assign(blank().settings,d.settings);fixData(d);S=d;save();stack=[];render(true);toast('Backup importato ✓')}
     catch(err){toast('File non valido')} e.target.value=''};
   rd.readAsText(f);
 });
@@ -1022,8 +1101,8 @@ const DAYART={
 const SWIMART=`<svg viewBox="0 0 120 120" fill="#fff"><path d="M4 112C8 74 34 34 74 28c22-3 40 8 42 26 2 14-8 24-20 22-10-2-14-12-8-19 3-4 9-4 11 0 0-10-12-16-24-13-20 5-30 28-22 48 5 13 18 20 34 20H4z"/><path d="M4 120h112v-6c-10 6-20 6-28 0-8 6-20 6-28 0-8 6-20 6-28 0-8 6-20 6-28 0z" opacity=".7"/></svg>`;
 const TROPHYART=`<svg viewBox="0 0 120 120"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd60a"/><stop offset="1" stop-color="#ff9f0a"/></linearGradient></defs><circle cx="60" cy="60" r="54" fill="color-mix(in srgb,#ffd60a 18%,transparent)"/><path d="M40 28h40v26a20 20 0 0 1-40 0z" fill="url(#tg)"/><path d="M40 34H27c0 13 7 20 16 21M80 34h13c0 13-7 20-16 21" fill="none" stroke="#ff9f0a" stroke-width="6" stroke-linecap="round"/><rect x="55" y="72" width="10" height="14" fill="#ff9f0a"/><rect x="42" y="86" width="36" height="10" rx="4" fill="url(#tg)"/><path d="M60 38l3.5 7 7.5 1-5.5 5 1.5 7.5-7-3.8-7 3.8 1.5-7.5-5.5-5 7.5-1z" fill="#fff" opacity=".9"/></svg>`;
 /* ---------- Aggiornamento automatico ---------- */
-const VERSIONE='1.9';
-const NOVITA='Ora nel Nuoto trovi 3 allenamenti proposti (facile, intermedio, difficile) che si adattano al tuo passo.';
+const VERSIONE='2.0';
+const NOVITA='Ora i programmi crescono con te: in palestra ti propone esercizi nuovi quando migliori o ti blocchi, nel nuoto salgono i livelli e si sblocca la Sfida.';
 let swReg=null, updPending=false, updChecking=false;
 function maybeReload(){
   if(!updPending)return;
