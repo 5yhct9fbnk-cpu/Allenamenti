@@ -398,6 +398,14 @@ details.watch summary span{display:flex;align-items:center;gap:8px}
 .swgoal.newprog{display:block;width:100%;text-align:left;background:var(--g-d3);box-shadow:0 10px 26px -12px rgba(94,92,230,.6);margin-bottom:4px}
 .swgoal.newprog .art{width:120px;opacity:.2}
 .pill.green{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}
+/* v2.0 struttura a guscio: solo il contenuto scorre, la barra in basso non si muove mai */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{position:fixed;inset:0;display:flex;flex-direction:column;padding-bottom:0!important}
+#sc{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:28px}
+body.resting #sc{padding-bottom:110px}
+#tabs{position:relative!important;left:auto;right:auto;bottom:auto;flex:none}
+body.kb #tabs{display:none}body.kb #rest{bottom:8px}
+#toast{bottom:calc(74px + env(safe-area-inset-bottom))}
 
 /* --- v1.9 allenamenti nuoto --- */
 button.swgoal{transition:transform .2s var(--ease)}button.swgoal:active,.daycard.plan:active{transform:scale(.97)}
@@ -408,8 +416,8 @@ button.swgoal{transition:transform .2s var(--ease)}button.swgoal:active,.daycard
 </style>
 </head>
 <body>
-<header id="nav"></header>
-<main id="main"></main>
+<div id="sc"><header id="nav"></header>
+<main id="main"></main></div>
 <div id="rest" class="hidden">
   <svg class="ring" viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="19"/><circle class="prg" id="restC" cx="22" cy="22" r="19"/></svg><div class="grow"><div class="rl">Recupero</div><div class="rt" id="restT">0:00</div></div>
   <button data-a="restAdd">+15 s</button>
@@ -487,6 +495,7 @@ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().cat
 
 /* ---------- Utilità ---------- */
 const $ = s=>document.querySelector(s);
+const SC = document.getElementById('sc'); // contenitore che scorre (la barra in basso resta fuori)
 const uid = ()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const esc = s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = v=>{const n=parseFloat(String(v).replace(',','.'));return isFinite(n)?n:NaN};
@@ -599,19 +608,24 @@ let anim=null, popSet=null;
 function nav(v,p){stack.push({v,p:p||{}});anim='a-push';render(true)}
 function back(){stack.pop();anim='a-pop';render(true)}
 function render(toTop){
-  const c=cur(), view=V[c.v](c.p||{}), y=window.scrollY;
+  const c=cur(), view=V[c.v](c.p||{}), y=SC.scrollTop;
   const left = stack.length?`<button class="navbtn" data-a="back"><svg viewBox="0 0 12 20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2L2 10l8 8"/></svg>${esc(view.backLabel||'Indietro')}</button>`:'<span></span>';
   const right = view.right?`<button class="navbtn r" data-a="${view.right.a}">${view.right.label}</button>`:'<span></span>';
   $('#nav').innerHTML=stack.length?`<div class="navrow">${left}<div class="navtitle">${esc(view.title)}</div>${right}</div>`:'';$('#nav').classList.toggle('root',!stack.length);
   $('#main').innerHTML=(stack.length?'':`<div class="kicker">${greet()} · ${esc(new Date().toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'}))}</div><div class="titlerow"><h1 class="large">${esc(view.title)}</h1>${TB[tab]?`<div class="tbadge" style="background:${TB[tab][1]}">${ic(TB[tab][0])}</div>`:''}</div>`)+view.html;
   const M=$('#main');M.classList.remove('a-push','a-pop','a-fade');if(anim){void M.offsetWidth;M.classList.add(anim)}anim=null;popSet=null;
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
-  window.scrollTo(0,toTop?0:y);onScroll();tick();
+  SC.scrollTop=toTop?0:y;onScroll();tick();
   if(view.after)view.after();
   if(updPending)setTimeout(maybeReload,400);
 }
-function onScroll(){$('#nav').classList.toggle('line',window.scrollY>4)}
-window.addEventListener('scroll',onScroll,{passive:true});
+function onScroll(){$('#nav').classList.toggle('line',SC.scrollTop>4)}
+SC.addEventListener('scroll',onScroll,{passive:true});
+// v2.0: con la tastiera aperta la barra in basso sparisce; alla chiusura iOS a volte lascia la pagina spostata: la rimettiamo a posto
+const isField=el=>el&&el.matches&&el.matches('input:not([type=file]),textarea,select');
+document.addEventListener('focusin',e=>{if(isField(e.target))document.body.classList.add('kb')});
+document.addEventListener('focusout',()=>setTimeout(()=>{if(!isField(document.activeElement)){document.body.classList.remove('kb');window.scrollTo(0,0)}},80));
+if(window.visualViewport)visualViewport.addEventListener('resize',()=>{if(!isField(document.activeElement)){document.body.classList.remove('kb');window.scrollTo(0,0)}});
 
 /* ---------- Grafico ---------- */
 let gid=0;
@@ -853,7 +867,7 @@ V.swim = ()=>{
     <div class="tile"><div class="k">${tic('trophy','linear-gradient(135deg,#ffd60a,#ff9f0a)')}Miglior passo</div><div class="n">${best?fmtPace(swPace(best)):'–'}<small>/100 m</small></div><div class="d">${best?esc(fmtDate(dayTs(best.date))):'—'}</div></div></div>`;
   h+=`<div class="sec-h">${ic('folder','var(--indigo)')}Storico</div>`;
   h+= list.length?`<div class="list">${list.map(w=>`<button class="row tap" data-a="swimEdit" data-id="${w.id}"><div class="grow"><div class="t">${esc(fmtDate(dayTs(w.date)))} · ${int(swDist(w))} m${w.plan&&PLANS[w.plan]?` <span class="pill">${PLANS[w.plan].n}</span>`:''}</div><div class="s">${w.laps} vasche · ${w.sec?fmtDur(w.sec*1000):'–'} · ${fmtPace(swPace(w))}/100 m${w.kcal?` · ${w.kcal} kcal`:''}</div>${w.sets&&w.sets.length?`<div class="s">${w.sets.map(x=>`${x.n}×${x.d} ${esc(x.style.toLowerCase())}`).join(' · ')}</div>`:''}</div>${chev}</button>`).join('')}</div>`
-    :`<div class="list"><div class="empty">Nessuna sessione registrata. Dopo la piscina tocca “Registra sessione”.</div></div>`;
+    :`<div class="list"><div class="empty">Nessuna sessione registrata. Dopo la piscina scegli un allenamento qui sopra o tocca “Registra nuotata libera”.</div></div>`;
   return {title:'Nuoto',html:h};
 };
 function swSetRow(x){return `<div class="frow swset"><input class="num" inputmode="numeric" value="${x.n||''}" placeholder="4" style="width:52px"><span>×</span><input class="num" inputmode="numeric" value="${x.d||''}" placeholder="50" style="width:64px"><span>m</span><select>${STYLES.map(s=>`<option ${s===(x.style||'Libero')?'selected':''}>${s}</option>`).join('')}</select><button class="x" data-a="swSetDel" aria-label="Elimina">✕</button></div>`}
@@ -989,7 +1003,7 @@ const A = {
   restAdd:()=>{const a=S.active;if(!a)return;const base=Math.max(a.restEnd,Date.now());a.restEnd=base+15000;a.restDur=(a.restDur||0)+15000;a.restAlerted=false;save();tick()},
   restSkip:()=>{if(S.active){S.active.restEnd=null;save();tick()}},
   pick:()=>nav('pick'),
-  addEx:d=>{const a=S.active;if(!a)return;if(a.ex.some(e=>e.id===d.id)){toast('Esercizio già presente');return}a.ex.push({id:d.id,sets:[]});save();stack.pop();render();setTimeout(()=>window.scrollTo(0,document.body.scrollHeight),50)},
+  addEx:d=>{const a=S.active;if(!a)return;if(a.ex.some(e=>e.id===d.id)){toast('Esercizio già presente');return}a.ex.push({id:d.id,sets:[]});save();stack.pop();render();setTimeout(()=>SC.scrollTop=SC.scrollHeight,50)},
   finish:()=>{
     const a=S.active;if(!a)return;
     if(!nSets(a)){if(confirm('Nessuna serie registrata. Vuoi annullare l’allenamento?')){S.active=null;save();releaseWake();stack=[];render(true)}return}
