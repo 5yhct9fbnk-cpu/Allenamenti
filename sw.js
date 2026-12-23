@@ -1,7 +1,7 @@
 // Cambia VERSION a ogni rilascio: il telefono vede il file diverso, installa la nuova versione e l'app si ricarica da sola.
-const VERSION='2.1';
-const CACHE='allenamenti-v12';
-const FILES=['./','index.html','manifest.json','icon-180.png','icon-192.png','icon-512.png','fonts/poppins-latin-900-italic.woff2','fonts/poppins-latin-800-italic.woff2','fonts/poppins-latin-700-normal.woff2'];
+const VERSION='2.2';
+const CACHE='allenamenti-v13';
+const FILES=['./','index.html','widget-scriptable.js','manifest.json','icon-180.png','icon-192.png','icon-512.png','fonts/poppins-latin-900-italic.woff2','fonts/poppins-latin-800-italic.woff2','fonts/poppins-latin-700-normal.woff2'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'})))));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('message',e=>{if(e.data==='version'&&e.source)e.source.postMessage({version:VERSION})});
