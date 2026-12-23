@@ -458,6 +458,7 @@ button.swgoal{transition:transform .2s var(--ease)}button.swgoal:active,.daycard
 .music .lnk{flex:none;max-width:240px;white-space:nowrap;color:var(--red);background:var(--card)}.music .lnk span{overflow:hidden;text-overflow:ellipsis}
 .pushcta{margin-top:12px}.pushcta p{font-size:15px;line-height:1.4;margin:0 0 10px}.pushcta div{display:flex;gap:8px}
 /* lettore Apple Music: sta fuori da #main, così registrare una serie non lo ricarica */
+#restIos{padding:0 10px!important;display:flex;align-items:center}#restIos.hidden{display:none}
 #player{position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--card);border-radius:24px 24px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.25);padding:14px 14px calc(14px + env(safe-area-inset-bottom));transform:translateY(110%);visibility:hidden;transition:transform .3s var(--ease),visibility .3s;max-width:640px;margin:0 auto}
 #player.open{transform:none;visibility:visible}#player iframe{width:100%;height:min(450px,58vh);border:0;border-radius:12px;display:block;background:var(--fill)}
 #player .ph{display:flex;align-items:center;gap:8px;margin-bottom:12px}#player .ph b{flex:1;min-width:0;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#player .sec-f{margin:10px 4px 0}
@@ -470,6 +471,7 @@ button.swgoal{transition:transform .2s var(--ease)}button.swgoal:active,.daycard
 <main id="main"></main></div>
 <div id="rest" class="hidden">
   <svg class="ring" viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="19"/><circle class="prg" id="restC" cx="22" cy="22" r="19"/></svg><div class="grow"><div class="rl">Recupero</div><div class="rt" id="restT">0:00</div></div>
+  <button data-a="iosTimer" id="restIos" class="hidden" aria-label="Avvia il timer dell’iPhone"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4"/></svg></button>
   <button data-a="restAdd">+15 s</button>
   <button data-a="restSkip">Salta</button>
   <div class="prog" id="restP"></div>
@@ -698,7 +700,7 @@ function tick(){
   const rb=$('#rest');
   if(a&&a.restEnd){
     const left=a.restEnd-Date.now();
-    rb.classList.remove('hidden');document.body.classList.add('resting');
+    rb.classList.remove('hidden');document.body.classList.add('resting');$('#restIos').classList.toggle('hidden',!S.iosTimer||left<3000);
     if(left<=0){
       rb.classList.add('done');$('#restC').style.strokeDashoffset=0;$('#restT').textContent='Vai!';
       if(!a.restAlerted){a.restAlerted=true;save();beep()}
@@ -710,46 +712,7 @@ function tick(){
   }else{rb.classList.add('hidden');rb.classList.remove('done');document.body.classList.remove('resting')}
 }
 setInterval(tick,250);
-function startRest(id){const a=S.active;a.restDur=(id&&isCore(id)?Math.min(60,S.settings.rest):S.settings.rest)*1000;a.restEnd=Date.now()+a.restDur;a.restAlerted=false;pushRest(id)}
-
-/* ---------- Avviso di fine recupero ad app chiusa ----------
-   A pagina chiusa iOS ferma il JavaScript: l'avviso deve arrivare da fuori, come notifica push.
-   Il servizio gratuito ntfy.sh tiene il conto e la spedisce. Riceve solo un canale casuale e i secondi da aspettare:
-   esercizi e pesi restano qui, e il testo della notifica lo compone sw.js leggendo 'rest-info' dalla cache locale. */
-const NTFY='https://ntfy.sh', PUSH_KEY='BPlaceholderAAAA', PUSH_STORE='allenamenti.push';
-let PU={on:false,topic:'',sub:null,live:false}, pushQ=Promise.resolve();
-try{Object.assign(PU,JSON.parse(localStorage.getItem(PUSH_STORE)||'{}'))}catch(e){}
-const pushSave=()=>{try{localStorage.setItem(PUSH_STORE,JSON.stringify(PU))}catch(e){}};
-const pushOk=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
-const pushOn=()=>PU.on&&pushOk()&&Notification.permission==='granted';
-async function ntfy(path,body){const r=await fetch(NTFY+path,{method:'POST',body,keepalive:true});if(!r.ok)throw new Error('ntfy '+r.status)}
-async function pushTopics(list){await ntfy('/v1/webpush',JSON.stringify({endpoint:PU.sub.endpoint,auth:PU.sub.keys.auth,p256dh:PU.sub.keys.p256dh,topics:list}));PU.live=list.length>0;PU.reg=Date.now();pushSave()}
-// una richiesta alla volta, così "Salta" e una nuova serie non si scavalcano
-function pushDo(f){return pushQ=pushQ.then(f).catch(e=>{console.warn(e);return false})}
-async function pushInfo(o){try{const c=await caches.open('rest-info');await c.put('rest-info',new Response(JSON.stringify(o)))}catch(e){}}
-async function pushSend(end,msg){
-  if(!PU.live||Date.now()-(PU.reg||0)>7*864e5)await pushTopics([PU.topic]);
-  // ntfy accetta almeno 10 s e spedisce a giri di 10 s: 4 s in meno tengono l'avviso vicino allo zero. Stesso sid = sostituisce il precedente
-  const s=Math.max(11,Math.round((end-Date.now())/1000)-4);
-  await ntfy(`/${PU.topic}?in=${s}s&sid=rest`,msg);return true;
-}
-function nextSetText(id){
-  const a=S.active;if(!a)return '';
-  const i=a.ex.findIndex(e=>e.id===id), e=a.ex[i];
-  if(e&&e.sets.length<3){const l=e.sets[e.sets.length-1],w=e.nextW!=null?e.nextW:l?l.w:0;return `${exName(id)}, serie ${e.sets.length+1}${w>0?` con ${kg(w)} kg`:''}`}
-  const n=a.ex.slice(i+1).concat(a.ex.slice(0,Math.max(0,i))).find(x=>x.sets.length<3);
-  return n?`Prossimo: ${exName(n.id)}`:'Hai finito gli esercizi: puoi chiudere l’allenamento';
-}
-let restFor=null;
-function pushRest(id){
-  if(id)restFor=id;
-  if(!pushOn()||!S.active||!S.active.restEnd)return;
-  const end=S.active.restEnd;pushInfo({body:nextSetText(restFor)});
-  if(swReg&&swReg.getNotifications)swReg.getNotifications({tag:'rest'}).then(l=>l.forEach(n=>n.close())).catch(()=>{});
-  pushDo(()=>pushSend(end,'rest')).then(ok=>{if(ok===false&&S.active)toast('Senza rete l’avviso arriva solo ad app aperta')});
-}
-// annulla: si stacca il canale invece di cancellare il messaggio, perché la cancellazione farebbe partire a sua volta una notifica
-function pushStop(){if(PU.live&&PU.sub)pushDo(()=>pushTopics([]))}
+function startRest(id){const a=S.active;a.restDur=(id&&isCore(id)?Math.min(60,S.settings.rest):S.settings.rest)*1000;a.restEnd=Date.now()+a.restDur;a.restAlerted=false}
 
 /* ---------- Navigazione ---------- */
 let tab='gym', stack=[], progTab='gym';
@@ -873,7 +836,7 @@ V.workout = ()=>{
   const doneEx=a.ex.filter(e=>e.sets.length).length;
   let h=`<div class="hero grad"><div><div class="lab">Tempo totale</div><div class="time" data-live="total"></div></div><div class="sub"><b>${doneEx}/${a.ex.length}</b>esercizi · ${nSets(a)} serie<div class="bar"><i style="width:${a.ex.length?100*doneEx/a.ex.length:0}%"></i></div></div></div>`;
   h+=musicRow();
-  if(!PU.on&&pushOk()&&!(S.pushAsk>Date.now())) h+=`<div class="card pushcta"><p><b>Avviso a fine recupero.</b> Ricevi una notifica anche se chiudi l’app o blocchi lo schermo.</p><div><button class="lnk" data-a="pushOn">${ic('timer')}Attiva</button><button class="lnk" data-a="pushLater">Non ora</button></div></div>`;
+  if(!S.iosTimer&&!(S.timerAsk>Date.now())) h+=`<div class="card pushcta"><p><b>Recupero ad app chiusa.</b> Con un tocco parte il timer dell’iPhone: lo vedi a schermo bloccato e suona a fine pausa.</p><div><button class="lnk" data-a="timerSetup">${ic('timer')}Configura</button><button class="lnk" data-a="timerLater">Non ora</button></div></div>`;
   h+=a.ex.map((e,i)=>(isCore(e.id)&&(i===0||!isCore(a.ex[i-1].id))?`<div class="sec-h sub core-h">${ic('core','var(--green)')}Addominali e core</div>`:'')+exCard(e,i)).join('');
   h+=`<button class="btn plain" data-a="pick">＋ Aggiungi esercizio</button>
       <button class="btn green" data-a="finish" style="margin-top:22px">Termina allenamento</button>
@@ -1236,6 +1199,15 @@ function widgetData(){
     next:{day:nd,name:DAYS[nd].name},ups:l?l.ex.map(e=>e.id).filter(k=>['up','up2'].includes(suggest(k).type)).map(exName):[],
     tips:coach().slice(0,4).map(c=>({t:cut(plain(c.t),50),x:cut(plain(c.x),150)}))};
 }
+const runTimer=s=>{location.href=`shortcuts://run-shortcut?name=Recupero&input=text&text=${s}`};
+V.timer = ()=>{
+  let h=`<div class="sec-f" style="margin:4px 4px 12px">Durante la pausa tocchi la campanella accanto al recupero e parte il timer di Orologio con i secondi che mancano. Resta visibile a schermo bloccato e suona anche se chiudi l’app, senza internet. Serve un comando rapido, da creare una volta sola.</div>`;
+  h+=`<div class="card"><ol class="steps"><li>Apri l’app <b>Comandi Rapidi</b> di Apple e tocca <b>+</b>.</li><li>Cerca l’azione <b>Avvia timer</b> (Orologio) e aggiungila.</li><li>Tocca il numero dei minuti, scegli <b>Seleziona variabile</b> o la barra sopra la tastiera, poi <b>Input comando rapido</b>.</li><li>Tocca <b>minuti</b> e cambialo in <b>secondi</b>.</li><li>Tocca il nome in alto, scegli <b>Rinomina</b> e scrivi esattamente <b>Recupero</b>. Poi conferma.</li><li>Torna qui e fai la prova: deve partire un timer di 10 secondi.</li></ol></div>`;
+  h+=`<button class="btn plain" data-a="timerTest" style="margin-top:16px">Prova con 10 secondi</button>`;
+  h+=S.iosTimer?`<button class="btn danger" data-a="timerOff">Nascondi il tasto</button>`:`<button class="btn primary" data-a="timerOn">Funziona, mostra il tasto</button>`;
+  h+=`<div class="sec-f">Dopo il tocco si apre Comandi Rapidi: per tornare tocca “Allenamenti” in alto a sinistra. Se premi Salta o +15 s nell’app, il timer di Orologio già partito non cambia.</div>`;
+  return {title:'Timer dell’iPhone',html:h,backLabel:'Indietro'};
+};
 let widgetSrc='', playing='';
 V.widget = ()=>{
   let h=`<div class="sec-f" style="margin:4px 4px 12px">Il widget mostra gli allenamenti della settimana, il prossimo giorno e un consiglio. Funziona con Scriptable, un’app gratuita: i dati passano da un’app all’altra e restano sul telefono.</div>`;
@@ -1259,8 +1231,7 @@ V.more = ()=>{
   let h='';
   if(hasData&&(days===null||days>=14)) h+=`<div class="hint down" style="margin:0 0 4px"><i>${ic('save')}</i><span>${days===null?'Non hai ancora fatto un backup.':`Ultimo backup ${days} giorni fa.`} Esporta i dati ogni tanto: iOS può cancellarli se l'app non viene usata a lungo.</span></div>`;
   h+=`<div class="sec-h">${ic('timer','var(--orange)')}Recupero tra le serie</div><div class="card">${seg('rest',[60,90,120,150,180],v=>v%60?`${Math.floor(v/60)}:30`:`${v/60} min`)}</div>`;
-  h+=`<div class="sec-h">${ic('bell','var(--red)')}Avviso a fine recupero</div><div class="list">${PU.on?`<div class="row"><div class="grow t">Notifica ad app chiusa</div><span class="v">attiva</span></div><button class="row tap" data-a="pushTest"><div class="grow t" style="color:var(--blue)">Prova l’avviso</div></button><button class="row tap" data-a="pushOff"><div class="grow t" style="color:var(--red)">Disattiva</div></button>`:`<button class="row tap" data-a="pushOn"><div class="grow t" style="color:var(--blue)">Attiva la notifica ad app chiusa</div></button>`}</div>
-    <div class="sec-f">Serve internet, e può arrivare qualche secondo prima o dopo. La spedisce il servizio gratuito ntfy.sh, che riceve solo i secondi da aspettare e l’indirizzo per la notifica: esercizi e pesi restano sul telefono.</div>`;
+  h+=`<div class="sec-h">${ic('bell','var(--red)')}Recupero ad app chiusa</div><div class="list"><button class="row tap" data-a="timerSetup"><div class="grow t">Timer dell’iPhone</div><span class="v">${S.iosTimer?'attivo':'da configurare'}</span>${chev}</button></div>`;
   h+=`<div class="sec-h">${ic('phone','var(--blue)')}Widget</div><div class="list"><button class="row tap" data-a="widget"><div class="grow t">Widget con la tua settimana</div>${chev}</button></div>`;
   h+=`<div class="sec-h">${ic('music','var(--red)')}Musica per allenarti</div><div class="list">${S.music.map((m,i)=>`<div class="row"><button class="grow t" data-a="music" data-i="${i}" style="text-align:left;color:var(--blue)">${esc(m.n)}</button><button data-a="musicDel" data-i="${i}" aria-label="Togli ${esc(m.n)}" style="color:var(--ter);padding:6px 4px">✕</button></div>`).join('')}
     <div class="musicform"><input id="mus_u" type="url" inputmode="url" placeholder="Link della playlist" aria-label="Link della playlist"></div><div class="musicform"><input id="mus_n" placeholder="Nome (facoltativo)" aria-label="Nome della playlist"><button class="lnk" data-a="musicAdd">Aggiungi</button></div></div>
@@ -1312,30 +1283,15 @@ const A = {
     startRest(e.id);save();render();if(msg)toast(msg,3200);
   },
   delSet:d=>{const e=S.active.ex[+d.i];e.sets.splice(+d.s,1);e.nextW=null;save();render()},
-  restAdd:()=>{const a=S.active;if(!a)return;const base=Math.max(a.restEnd,Date.now());a.restEnd=base+15000;a.restDur=(a.restDur||0)+15000;a.restAlerted=false;save();tick();pushRest()},
-  restSkip:()=>{if(S.active){S.active.restEnd=null;save();tick();pushStop()}},
-  pushOn:async()=>{
-    if(!pushOk()){toast('Apri l’app dall’icona nella schermata Home: da Safari le notifiche non sono disponibili',4500);return}
-    let perm;try{perm=await Notification.requestPermission()}catch(e){perm='denied'}
-    if(perm!=='granted'){toast('Notifiche bloccate. Attivale in Impostazioni › Notifiche › Allenamenti',4500);return}
-    toast('Attivo gli avvisi…');
-    try{
-      const reg=await navigator.serviceWorker.ready, old=await reg.pushManager.getSubscription();
-      if(old)await old.unsubscribe();
-      const raw=atob(PUSH_KEY.replace(/-/g,'+').replace(/_/g,'/')), key=Uint8Array.from(raw,c=>c.charCodeAt(0));
-      const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
-      const topic='al-'+[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');
-      PU={on:false,topic,sub:JSON.parse(JSON.stringify(sub)),live:false};
-      await pushTopics([topic]);PU.on=true;pushSave();render();toast('Avvisi attivi ✓');
-      if(S.active&&S.active.restEnd>Date.now())pushRest();
-    }catch(e){console.warn(e);PU.on=false;pushSave();toast('Attivazione non riuscita. Controlla la connessione e riprova',4000)}
-  },
-  pushOff:async()=>{await pushDo(()=>pushTopics([]));try{const s=await (await navigator.serviceWorker.ready).pushManager.getSubscription();if(s)await s.unsubscribe()}catch(e){}
-    PU={on:false,topic:'',sub:null,live:false};pushSave();render();toast('Avvisi disattivati')},
-  pushTest:async()=>{if(S.active&&S.active.restEnd>Date.now()){toast('C’è già un recupero in corso: aspetta che finisca');return}
-    await pushInfo({body:'La prova funziona: gli avvisi arrivano anche ad app chiusa.'});
-    const ok=await pushDo(()=>pushSend(Date.now()+19000,'test'));toast(ok===false?'Prova non riuscita: controlla la connessione':'Ora chiudi l’app o blocca lo schermo: l’avviso arriva tra 15–30 secondi',6000)},
-  pushLater:()=>{S.pushAsk=Date.now()+14*864e5;save();render()},
+  restAdd:()=>{const a=S.active;if(!a)return;const base=Math.max(a.restEnd,Date.now());a.restEnd=base+15000;a.restDur=(a.restDur||0)+15000;a.restAlerted=false;save();tick()},
+  restSkip:()=>{if(S.active){S.active.restEnd=null;save();tick()}},
+  // iOS ferma il JavaScript ad app chiusa: il conto lo tiene il timer di Orologio, avviato dal comando rapido "Recupero"
+  iosTimer:()=>{const a=S.active;if(!a||!a.restEnd)return;const s=Math.ceil((a.restEnd-Date.now())/1000);if(s<3){toast('Il recupero è già finito');return}runTimer(s)},
+  timerSetup:()=>nav('timer'),
+  timerTest:()=>runTimer(10),
+  timerOn:()=>{S.iosTimer=true;save();back();toast('Tasto attivo ✓ Lo trovi accanto al recupero')},
+  timerOff:()=>{S.iosTimer=false;save();back();toast('Tasto nascosto')},
+  timerLater:()=>{S.timerAsk=Date.now()+14*864e5;save();render()},
   widget:()=>nav('widget'),
   widgetCopy:async()=>{
     if(!widgetSrc){toast('Script non ancora caricato: controlla la connessione e riprova');return}
@@ -1358,13 +1314,13 @@ const A = {
   addEx:d=>{const a=S.active;if(!a)return;if(a.ex.some(e=>e.id===d.id)){toast('Esercizio già presente');return}a.ex.push({id:d.id,sets:[]});save();stack.pop();render();setTimeout(()=>SC.scrollTop=SC.scrollHeight,50)},
   finish:()=>{
     const a=S.active;if(!a)return;
-    if(!nSets(a)){if(confirm('Nessuna serie registrata. Vuoi annullare l’allenamento?')){S.active=null;save();pushStop();releaseWake();stack=[];render(true)}return}
+    if(!nSets(a)){if(confirm('Nessuna serie registrata. Vuoi annullare l’allenamento?')){S.active=null;save();releaseWake();stack=[];render(true)}return}
     if(!confirm('Terminare l’allenamento?'))return;
     const s={id:a.id,day:a.day,start:a.start,end:Date.now(),ex:a.ex.filter(e=>e.sets.length).map(e=>({id:e.id,sets:e.sets}))};
     s.prs=s.ex.reduce((t,e)=>t+e.sets.filter(x=>x.pr).length,0);
-    S.sessions.push(s);S.active=null;save();pushStop();releaseWake();tab='gym';stack=[{v:'session',p:{id:s.id,done:true}}];anim='a-fade';render(true);confetti();
+    S.sessions.push(s);S.active=null;save();releaseWake();tab='gym';stack=[{v:'session',p:{id:s.id,done:true}}];anim='a-fade';render(true);confetti();
   },
-  discard:()=>{if(confirm('Annullare l’allenamento? Le serie registrate andranno perse.')){S.active=null;save();pushStop();releaseWake();stack=[];render(true)}},
+  discard:()=>{if(confirm('Annullare l’allenamento? Le serie registrate andranno perse.')){S.active=null;save();releaseWake();stack=[];render(true)}},
   session:d=>nav('session',{id:d.id}),
   delSession:d=>{if(confirm('Eliminare questo allenamento?')){S.sessions=S.sessions.filter(s=>s.id!==d.id);save();back()}},
   gymProp:()=>nav('gymProp'),
@@ -1414,7 +1370,7 @@ const A = {
     }catch(e){if(e.name!=='AbortError')toast('Esportazione non riuscita')}
   },
   import:()=>$('#importFile').click(),
-  reset:()=>{if(confirm('Cancellare TUTTI i dati? Consiglio di esportare prima un backup.')&&confirm('Sicuro? L’operazione non si può annullare.')){S=blank();save();pushStop();releaseWake();stack=[];render(true);toast('Dati cancellati')}},
+  reset:()=>{if(confirm('Cancellare TUTTI i dati? Consiglio di esportare prima un backup.')&&confirm('Sicuro? L’operazione non si può annullare.')){S=blank();save();releaseWake();stack=[];render(true);toast('Dati cancellati')}},
 };
 $('#importFile').addEventListener('change',e=>{
   const f=e.target.files[0];if(!f)return;const rd=new FileReader();
@@ -1482,7 +1438,7 @@ const SWIMART=`<svg viewBox="0 0 120 120" fill="#fff"><path d="M4 112C8 74 34 34
 const TROPHYART=`<svg viewBox="0 0 120 120"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd60a"/><stop offset="1" stop-color="#ff9f0a"/></linearGradient></defs><circle cx="60" cy="60" r="54" fill="color-mix(in srgb,#ffd60a 18%,transparent)"/><path d="M40 28h40v26a20 20 0 0 1-40 0z" fill="url(#tg)"/><path d="M40 34H27c0 13 7 20 16 21M80 34h13c0 13-7 20-16 21" fill="none" stroke="#ff9f0a" stroke-width="6" stroke-linecap="round"/><rect x="55" y="72" width="10" height="14" fill="#ff9f0a"/><rect x="42" y="86" width="36" height="10" rx="4" fill="url(#tg)"/><path d="M60 38l3.5 7 7.5 1-5.5 5 1.5 7.5-7-3.8-7 3.8 1.5-7.5-5.5-5 7.5-1z" fill="#fff" opacity=".9"/></svg>`;
 /* ---------- Aggiornamento automatico ---------- */
 const VERSIONE='2.2';
-const NOVITA='Avviso di fine recupero anche ad app chiusa, riepilogo della settimana a fine allenamento, widget e playlist di Apple Music.';
+const NOVITA='Timer dell’iPhone per il recupero ad app chiusa, riepilogo della settimana a fine allenamento, widget e playlist di Apple Music.';
 let swReg=null, updPending=false, updChecking=false;
 function maybeReload(){
   if(!updPending)return;
